@@ -5,6 +5,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.lee.dnf.core.base.BaseViewModel
 import com.lee.dnf.domain.repository.CharacterRepository
+import com.lee.dnf.domain.model.DundamInfo
 import com.lee.dnf.feature.character.dundam.DundamFetcher
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -36,8 +37,21 @@ class CharacterDetailViewModel @Inject constructor(
             dundamFetcher.dundamInfo.collect { info ->
                 if (info != null) {
                     setState { copy(dundamInfo = info) }
+                    // 검색 이력에도 던담 수치 업데이트
+                    updateCharacterWithDundam(info)
                 }
             }
+        }
+    }
+
+    private fun updateCharacterWithDundam(info: DundamInfo) {
+        val currentChar = uiState.value.character ?: return
+        viewModelScope.launch {
+            val updatedChar = currentChar.copy(
+                dundamDamage = info.damage,
+                dundamRank = info.ranking
+            )
+            repository.saveRecentCharacter(updatedChar)
         }
     }
 

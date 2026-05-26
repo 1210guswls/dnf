@@ -9,7 +9,9 @@ data class Character(
     val jobName: String,
     val jobGrowId: String,
     val jobGrowName: String,
-    val fame: Int? = null
+    val fame: Int? = null,
+    val dundamDamage: String? = null,
+    val dundamRank: String? = null
 ) {
     fun getImageUrl(zoom: Int = 1): String {
         return "https://img-api.neople.co.kr/df/servers/$serverId/characters/$characterId?zoom=$zoom"

@@ -22,10 +22,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 @Composable
 fun DundamScreen(
     serverId: String,
-    characterId: String, // name 대신 characterId(key)를 받도록 변경
+    characterId: String,
     onBack: () -> Unit
 ) {
-    // 유저님이 알려주신 직통 URL 규칙 적용
     val dundamUrl = remember(serverId, characterId) {
         "https://dundam.xyz/character?server=$serverId&key=$characterId"
     }
@@ -62,21 +61,62 @@ fun DundamScreen(
                             userAgentString = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Mobile Safari/537.36"
                         }
 
+                        // 분석을 위한 Bridge 추가
+                        addJavascriptInterface(object {
+                            @JavascriptInterface
+                            fun logData(tag: String, msg: String) {
+                                Log.d("DundamInspector", "[$tag] $msg")
+                            }
+                        }, "Inspector")
+
                         webViewClient = object : WebViewClient() {
                             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                                Log.d("DundamURL", "🚀 Loading direct URL: $url")
                                 isLoading = true
                                 errorMessage = null
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
-                                Log.d("DundamURL", "✅ Finished: $url")
                                 isLoading = false
+                                Log.d("DundamScreen", "✅ Page Finished. Injecting Inspector...")
+                                
+                                val script = """
+                                    (function() {
+                                        // 1. 모든 텍스트 로그
+                                        window.Inspector.logData("FULL_TEXT", document.body.innerText.substring(0, 1000) + "...");
+                                        
+                                        // 2. 모든 버튼 및 클릭 가능한 요소 분석
+                                        const clickables = document.querySelectorAll('button, a, [role="button"], svg');
+                                        clickables.forEach((el, index) => {
+                                            const info = {
+                                                tag: el.tagName,
+                                                text: el.innerText?.trim() || "NO_TEXT",
+                                                id: el.id || "NO_ID",
+                                                className: el.className || "NO_CLASS"
+                                            };
+                                            window.Inspector.logData("CLICKABLE_" + index, JSON.stringify(info));
+                                        });
+
+                                        // 3. '업데이트' 글자가 포함된 요소 정밀 분석
+                                        const nodes = document.querySelectorAll('*');
+                                        nodes.forEach(node => {
+                                            if (node.children.length === 0 && node.innerText && node.innerText.includes('업데이트')) {
+                                                window.Inspector.logData("TARGET_CANDIDATE", "Found '업데이트' in " + node.tagName + " (Text: " + node.innerText + ")");
+                                                let p = node.parentElement;
+                                                let depth = 0;
+                                                while(p && depth < 4) {
+                                                    window.Inspector.logData("TARGET_PARENT_" + depth, "Tag: " + p.tagName + ", Class: " + p.className);
+                                                    p = p.parentElement;
+                                                    depth++;
+                                                }
+                                            }
+                                        });
+                                    })();
+                                """.trimIndent()
+                                view?.evaluateJavascript(script, null)
                             }
 
                             override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                                 if (request?.isForMainFrame == true) {
-                                    Log.e("DundamURL", "❌ Error: ${error?.description}")
                                     errorMessage = "페이지를 열 수 없습니다: ${error?.description}"
                                     isLoading = false
                                 }

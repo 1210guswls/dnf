@@ -15,11 +15,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -27,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -44,8 +47,16 @@ fun CharacterSearchScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val keyboardController = LocalSoftwareKeyboardController.current
+    val lazyListState = rememberLazyListState()
+    var characterToDelete by remember { mutableStateOf<Character?>(null) }
+
+    // 정렬 순서가 바뀔 때마다 리스트 최상단으로 스크롤
+    LaunchedEffect(state.sortOrder) {
+        lazyListState.scrollToItem(0)
+    }
 
     LaunchedEffect(Unit) {
+        viewModel.dispatch(CharacterContract.Intent.LoadInitialData)
         viewModel.sideEffect.collect { effect ->
             when (effect) {
                 is CharacterContract.SideEffect.NavigateToDetail -> {
@@ -53,6 +64,23 @@ fun CharacterSearchScreen(
                 }
             }
         }
+    }
+
+    if (characterToDelete != null) {
+        AlertDialog(
+            onDismissRequest = { characterToDelete = null },
+            title = { Text("기록 삭제") },
+            text = { Text("${characterToDelete?.characterName} 캐릭터를 최근 검색 기록에서 삭제하시겠습니까?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    characterToDelete?.let { viewModel.dispatch(CharacterContract.Intent.DeleteRecent(it.characterId)) }
+                    characterToDelete = null
+                }) { Text("삭제") }
+            },
+            dismissButton = {
+                TextButton(onClick = { characterToDelete = null }) { Text("취소") }
+            }
+        )
     }
 
     Scaffold(
@@ -68,14 +96,17 @@ fun CharacterSearchScreen(
             SearchSection(state, viewModel, keyboardController)
 
             // 1. 검색 결과
-            Box(modifier = Modifier.weight(1f)) {
+            Box(modifier = Modifier.weight(0.35f)) {
                 if (state.isLoading) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }
                 } else if (state.characters.isNotEmpty()) {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        items(state.characters) { character ->
+                        items(
+                            items = state.characters,
+                            key = { it.characterId + "_search" } // 💡 중복 키 쉴드 결합
+                        ) { character ->
                             CharacterItem(
                                 character = character,
                                 onClick = { viewModel.dispatch(CharacterContract.Intent.ClickCharacter(character)) },
@@ -95,25 +126,63 @@ fun CharacterSearchScreen(
                 modifier = Modifier.fillMaxWidth(),
                 color = MaterialTheme.colorScheme.surfaceVariant
             ) {
-                Text(
-                    "최근 검색 이력 (길게 눌러 이동 / 밀어서 삭제)", 
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        "최근 검색 이력",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    TextButton(
+                        onClick = { viewModel.dispatch(CharacterContract.Intent.RefreshAllDundam) },
+                        enabled = !state.isRefreshingDundam,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        if (state.isRefreshingDundam) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("갱신 중 (${state.refreshProgress}/${state.refreshTotal})", fontSize = 11.sp)
+                        } else {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("전체 던담 갱신", fontSize = 11.sp)
+                        }
+                    }
+                }
             }
 
-            // 2. 최근 검색 이력 (Reorderable + Swipe to Delete)
-            Box(modifier = Modifier.weight(1f)) {
+            // 2. 정렬 옵션 (Chip)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CharacterContract.SortOrder.values().forEach { order ->
+                    FilterChip(
+                        selected = state.sortOrder == order,
+                        onClick = { viewModel.dispatch(CharacterContract.Intent.ChangeSortOrder(order)) },
+                        label = { Text(order.label, fontSize = 11.sp) },
+                        modifier = Modifier.height(28.dp)
+                    )
+                }
+            }
+
+            // 3. 최근 검색 이력
+            Box(modifier = Modifier.weight(0.65f)) {
                 if (state.recentCharacters.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text("검색 이력이 없습니다.", style = MaterialTheme.typography.bodySmall)
                     }
                 } else {
-                    val lazyListState = rememberLazyListState()
                     val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to ->
                         viewModel.dispatch(CharacterContract.Intent.ReorderRecent(from.index, to.index))
                     }
+
+                    // 정렬 순서가 RECENT 일 때만 드래그 앤 드롭이 활성화되도록 분기 가드 장착
+                    val isDragEnabled = state.sortOrder == CharacterContract.SortOrder.RECENT
 
                     LazyColumn(
                         state = lazyListState,
@@ -121,16 +190,17 @@ fun CharacterSearchScreen(
                     ) {
                         itemsIndexed(
                             items = state.recentCharacters,
-                            key = { _, char -> char.characterId }
+                            key = { _, char -> char.characterId + "_recent" }
                         ) { index, character ->
-                            ReorderableItem(reorderableState, key = character.characterId) { isDragging ->
+                            ReorderableItem(reorderableState, key = character.characterId + "_recent") { isDragging ->
                                 val elevation by animateDpAsState(if (isDragging) 8.dp else 0.dp, label = "elevation")
-                                
+                                val isCurrentlyRefreshing = state.currentlyRefreshingId == character.characterId
+
                                 val dismissState = rememberSwipeToDismissBoxState(
                                     confirmValueChange = { value ->
                                         if (value == SwipeToDismissBoxValue.EndToStart) {
-                                            viewModel.dispatch(CharacterContract.Intent.DeleteRecent(character.characterId))
-                                            true
+                                            characterToDelete = character
+                                            false // 💡 바로 삭제하지 않고 스와이프를 다시 되돌림 (팝업 확인 후 삭제)
                                         } else false
                                     }
                                 )
@@ -138,6 +208,7 @@ fun CharacterSearchScreen(
                                 SwipeToDismissBox(
                                     state = dismissState,
                                     enableDismissFromStartToEnd = false,
+                                    modifier = Modifier.zIndex(if (isDragging) 1f else 0f),
                                     backgroundContent = {
                                         val color by animateColorAsState(
                                             if (dismissState.targetValue == SwipeToDismissBoxValue.EndToStart) Color.Red else Color.Transparent,
@@ -150,10 +221,13 @@ fun CharacterSearchScreen(
                                     content = {
                                         Surface(
                                             shadowElevation = elevation,
-                                            modifier = Modifier.longPressDraggableHandle()
+                                            modifier = if (isDragEnabled) {
+                                                Modifier.longPressDraggableHandle()
+                                            } else Modifier
                                         ) {
                                             CharacterItem(
                                                 character = character,
+                                                showRefreshing = isCurrentlyRefreshing,
                                                 onClick = { viewModel.dispatch(CharacterContract.Intent.ClickCharacter(character)) },
                                                 onDundamClick = { onNavigateDundam(character.serverId, character.characterId) },
                                                 modifier = Modifier.background(MaterialTheme.colorScheme.surface)
@@ -227,6 +301,7 @@ fun CharacterItem(
     onLongClick: (() -> Unit)? = null,
     onDundamClick: (() -> Unit)? = null,
     showHandle: Boolean = false,
+    showRefreshing: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     ListItem(
@@ -235,15 +310,17 @@ fun CharacterItem(
             onLongClick = onLongClick
         ),
         leadingContent = {
-            if (showHandle) {
-                Icon(Icons.Default.Menu, contentDescription = "Drag Handle", modifier = Modifier.padding(end = 8.dp), tint = Color.Gray)
+            Box(contentAlignment = Alignment.Center) {
+                if (showRefreshing) {
+                    CircularProgressIndicator(modifier = Modifier.size(56.dp), strokeWidth = 2.dp)
+                }
+                AsyncImage(
+                    model = character.getImageUrl(zoom = 1),
+                    contentDescription = null,
+                    modifier = Modifier.size(56.dp).alpha(if (showRefreshing) 0.5f else 1f),
+                    contentScale = ContentScale.Crop
+                )
             }
-            AsyncImage(
-                model = character.getImageUrl(zoom = 1),
-                contentDescription = null,
-                modifier = Modifier.size(56.dp),
-                contentScale = ContentScale.Crop
-            )
         },
         headlineContent = {
             Row(verticalAlignment = Alignment.Bottom) {
@@ -257,6 +334,15 @@ fun CharacterItem(
                 Text("${character.jobName} > ${character.jobGrowName}")
                 character.fame?.let {
                     Text("명성: $it", color = MaterialTheme.colorScheme.primary)
+                }
+                // 최근 검색 내역에 저장된 던담 정보 표시
+                if (!character.dundamDamage.isNullOrBlank()) {
+                    Text(
+                        "던담: ${character.dundamDamage}", 
+                        color = Color(0xFFE91E63),
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
             }
         },
